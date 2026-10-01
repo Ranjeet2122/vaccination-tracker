@@ -1,0 +1,10 @@
+import { configureStore } from '@reduxjs/toolkit';
+import auth from '../features/auth/authSlice';
+import dashboard from '../features/dashboard/dashboardSlice';
+import admin from '../features/admin/adminSlice';
+import asha from '../features/asha/ashaSlice';
+import parent from '../features/parent/parentSlice';
+import notifications from '../features/notifications/notificationSlice';
+import reports from '../features/reports/reportSlice';
+import manage from '../features/manage/manageSlice';
+export default configureStore({ reducer: { auth, dashboard, admin, asha, parent, notifications, reports, manage } });
