@@ -10,6 +10,19 @@ const T = {
   hi: { due: (c, v, d) => `आपके बच्चे ${c} को ${v} का टीका ${d} को लगना है। कृपया नजदीकी केंद्र पर जाएं।`, late: (c, v, d) => `आपके बच्चे ${c} को ${v} का टीका ${d} को लगना था, जो अभी बाकी है। कृपया जल्द नजदीकी केंद्र पर जाएं।` },
   mr: { due: (c, v, d) => `तुमच्या बाळाला ${c} ला ${v} लस ${d} रोजी द्यायची आहे. कृपया जवळच्या केंद्रावर भेट द्या.`, late: (c, v, d) => `तुमच्या बाळाला ${c} ला ${v} लस ${d} रोजी द्यायची होती, ती अजून बाकी आहे. कृपया लवकर केंद्रावर भेट द्या.` },
 };
+export function reminderCutoff(records, now = Date.now()) {
+  const days = records.some((record) => record.priority === 'high') ? 1 : 3;
+  return new Date(now - days * DAY);
+}
+
+// The query supplies records in due-date order.
+export function parentMessage(childName, language, records) {
+  const names = records.map((record) => record.vaccineId.name).join(', ');
+  const templates = Object.hasOwn(T, language) ? T[language] : T.en;
+  const template = records.some((record) => record.status !== 'due') ? templates.late : templates.due;
+  return template(childName, names, fmt(records[0].dueDate));
+}
+
 // Channel adapter: in-app works now. SMS / WhatsApp: connect a provider (e.g. Twilio) here using env keys.
 export async function sendNotification(channel, payload) {
   if (channel === 'in-app') return Notification.create({ ...payload, channel });
@@ -22,11 +35,21 @@ export async function runReminders() {
     const parent = child.parentId; if (!parent?.userId) continue;
     const recs = await VaccinationRecord.find({ childId: child._id, status: { $in: ['due', 'pending', 'missed'] } }).populate('vaccineId', 'name').sort('dueDate');
     if (!recs.length) continue;
-    const since = new Date(Date.now() - (recs.some((r) => r.priority === 'high') ? 1 : 3) * DAY);
-    if (await Notification.exists({ childId: child._id, toUserId: parent.userId, sentAt: { $gte: since } })) continue;
-    const names = recs.map((r) => r.vaccineId.name).join(', ');
-    const late = recs.some((r) => r.status !== 'due');
-    await sendNotification('in-app', { toUserId: parent.userId, childId: child._id, type: recs.some((r) => r.status === 'missed') ? 'missed' : 'reminder', message: (T[parent.language] || T.en)[late ? 'late' : 'due'](child.name, names, fmt(recs[0].dueDate)) });
+    const since = reminderCutoff(recs);
+    const recent = await Notification.exists({
+      childId: child._id,
+      toUserId: parent.userId,
+      sentAt: { $gte: since },
+    });
+    if (recent) continue;
+
+    await sendNotification('in-app', {
+      toUserId: parent.userId,
+      childId: child._id,
+      type: recs.some((record) => record.status === 'missed') ? 'missed' : 'reminder',
+      message: parentMessage(child.name, parent.language, recs),
+    });
+    const names = recs.map((record) => record.vaccineId.name).join(', ');
     await sendNotification('in-app', { toUserId: child.ashaId, childId: child._id, type: 'followup', message: `Follow up needed: ${child.name} (parent ${parent.name}, ${parent.phone}) – ${names}` });
     created += 2;
   }
